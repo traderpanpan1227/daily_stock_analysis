@@ -1,0 +1,60 @@
+name: 股票早報
+
+on:
+  schedule:
+    # 台灣時間週一到週六早上 6:20 開始跑,七點左右送到(GitHub 有時會晚一點)
+    # 週六那份是美股週五的收盤;沒開盤的市場會自動跳過
+    - cron: '20 22 * * 0-5'
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: '今天休市也照樣出報'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stock-morning-paper
+  cancel-in-progress: false
+
+jobs:
+  paper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      STOCK_LIST: ${{ vars.STOCK_LIST || '2330.TW,2327.TW,NVDA' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GENERATION_BACKEND: litellm
+      MARKET_REVIEW_ENABLED: 'false'
+      SEARXNG_PUBLIC_INSTANCES_ENABLED: 'false'
+      TZ: Asia/Taipei
+    steps:
+      - name: 檢查金鑰有沒有放
+        env:
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          ok=1
+          [ -n "$GEMINI_API_KEY" ] || { echo "::error::還沒放 GEMINI_API_KEY"; ok=0; }
+          [ -n "$BOT" ] || { echo "::error::還沒放 TELEGRAM_BOT_TOKEN"; ok=0; }
+          [ -n "$CHAT" ] || { echo "::error::還沒放 TELEGRAM_CHAT_ID"; ok=0; }
+          [ $ok = 1 ]
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: 安裝
+        run: |
+          pip install -q -r requirements.txt playwright opencc-python-reimplemented
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk fonts-noto-cjk-extra > /dev/null
+      - name: AI 分析
+        run: python main.py --no-notify --no-market-review ${{ inputs.force_run && '--force-run' || '' }}
+      - name: 排版並送到 Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python newspaper/make_paper.py --send
