@@ -144,8 +144,9 @@ def load(db, only):
         rows.append(r)
     if only:
         rows.sort(key=lambda r: only.index(r["code"]))
-    else:
-        rows.reverse()
+    else:                                             # 照 STOCK_LIST 的順序送
+        order = [x.strip().upper() for x in os.environ.get("STOCK_LIST", "").split(",")]
+        rows.sort(key=lambda r: order.index(r["code"].upper()) if r["code"].upper() in order else len(order))
     official = official_tw([r["code"] for r in rows])
     return [build(con, r, official) for r in rows]
 
@@ -444,7 +445,8 @@ def render(stocks, out, today):
                 pg.screenshot(path=str(f))
                 files.append(f)
             done.append((s, files))
-            print(f"{s['name']} {s['score']} 分 {s['advice']},{len(files)} 版")
+            note = "" if s["market"] != "tw" else ",法人資料" + ("有" if s["inst"] else "沒拿到")
+            print(f"{s['name']} {s['score']} 分 {s['advice']},{len(files)} 版{note}")
         b.close()
     return done
 
@@ -481,7 +483,7 @@ def main():
     env = ROOT / ".env"
     if env.exists():
         for line in env.read_text(encoding="utf-8").splitlines():
-            m = re.match(r"\s*(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|DATABASE_PATH)\s*=\s*(.+?)\s*$", line)
+            m = re.match(r"\s*(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|DATABASE_PATH|STOCK_LIST)\s*=\s*(.+?)\s*$", line)
             if m:
                 os.environ.setdefault(m.group(1), m.group(2))
     db = Path(a.db or os.environ.get("DATABASE_PATH") or "data/stock_analysis.db")
