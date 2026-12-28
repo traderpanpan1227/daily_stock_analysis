@@ -2,13 +2,14 @@ name: 股票早報
 
 on:
   schedule:
-    # 台灣時間週一到週六早上 6:20 開始跑,七點左右送到(GitHub 有時會晚一點)
+    # GitHub 的排程常常晚好幾個小時才開始,所以台灣時間週一到週六 1:13 起每半小時叫一次。
+    # 早上 5:50 以後第一個到的負責出報,當天送過就不再送,其他的會顯示 Skipped,是正常的。
     # 週六那份是美股週五的收盤;沒開盤的市場會自動跳過
-    - cron: '20 22 * * 0-5'
+    - cron: '13,43 17-23 * * 0-5'
   workflow_dispatch:
     inputs:
       force_run:
-        description: '今天休市也照樣出報'
+        description: '馬上出報,休市也照樣出(取消勾選就跟每天自動跑的一樣)'
         type: boolean
         default: true
 
@@ -20,7 +21,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: Asia/Taipei
+    outputs:
+      go: ${{ steps.gate.outputs.go }}
+      day: ${{ steps.day.outputs.day }}
+    steps:
+      - id: day
+        run: echo "day=$(date +%F)" >> "$GITHUB_OUTPUT"
+      - id: sent
+        uses: actions/cache/restore@v4
+        with:
+          path: paper-done
+          key: stock-paper-done-${{ steps.day.outputs.day }}
+          lookup-only: true
+      - id: gate
+        env:
+          FORCE: ${{ inputs.force_run }}
+          SENT: ${{ steps.sent.outputs.cache-hit }}
+        run: |
+          now=$((10#$(date +%H%M)))
+          if [ "$FORCE" = true ]; then go=true; why="手動執行"
+          elif [ "$SENT" = true ]; then go=false; why="今天處理過了"
+          elif [ $now -lt 550 ] || [ $now -ge 1200 ]; then go=false; why="不在早上 5:50 到 12:00 之間"
+          else go=true; why="今天第一次,開始出報"; fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "::notice::$(date +%H:%M) $why"
+
   paper:
+    needs: check
+    if: needs.check.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -57,4 +90,17 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python newspaper/make_paper.py --send
+        run: |
+          if [ ! -f data/stock_analysis.db ]; then
+            echo "::notice::選的股票今天都休市,不出報"
+            exit 0
+          fi
+          python newspaper/make_paper.py --send
+      - name: 記下今天處理過了
+        if: ${{ !inputs.force_run }}
+        run: date > paper-done
+      - if: ${{ !inputs.force_run }}
+        uses: actions/cache/save@v4
+        with:
+          path: paper-done
+          key: stock-paper-done-${{ needs.check.outputs.day }}
