@@ -104,7 +104,13 @@ def fmt(v):
 # ---------- 資料 ----------
 def fetch_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    return json.load(urllib.request.urlopen(req, timeout=25))
+    for wait in (3, 10, 0):                           # 從 GitHub 連過去偶爾會逾時,多試兩次
+        try:
+            return json.load(urllib.request.urlopen(req, timeout=25))
+        except Exception:
+            if not wait:
+                raise
+            time.sleep(wait)
 
 
 def official_tw(codes):
